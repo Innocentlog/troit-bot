@@ -565,9 +565,12 @@ async def pub_telegram(text: str):
 async def pub_vk(text: str):
     if not cfg.VK_TOKEN:
         return False, "VK_TOKEN не задан"
+    # VK не понимает HTML, но URL в тексте делает кликабельным автоматически
+    username = await _bot_username()
+    full = text + (f"\n\n✍️ Подать записку: https://t.me/{username}" if username else "")
     async with httpx.AsyncClient(timeout=15) as cl:
         r = await cl.get("https://api.vk.com/method/wall.post", params={
-            "owner_id": cfg.VK_OWNER_ID, "message": text, "access_token": cfg.VK_TOKEN, "v": "5.199"})
+            "owner_id": cfg.VK_OWNER_ID, "message": full, "access_token": cfg.VK_TOKEN, "v": "5.199"})
         data = r.json()
         if "error" in data:
             return False, data["error"].get("error_msg", "vk error")
