@@ -544,8 +544,22 @@ async def pub_site(items: list):
                 return False, f"site: {r.status_code}"
     return True, ""
 
+async def _bot_username() -> str:
+    """Кэшируемый username бота (без @) для ссылок вида t.me/<username>."""
+    global _BOT_USERNAME
+    if not _BOT_USERNAME:
+        me = await bot.get_me()
+        _BOT_USERNAME = me.username or ""
+    return _BOT_USERNAME
+
+_BOT_USERNAME = ""
+
 async def pub_telegram(text: str):
-    await bot.send_message(cfg.CHANNEL_ID, text, disable_web_page_preview=True)
+    username = await _bot_username()
+    full = text
+    if username:
+        full += f"\n\n✍️ <a href=\"https://t.me/{username}\">Подать записку</a>"
+    await bot.send_message(cfg.CHANNEL_ID, full, disable_web_page_preview=True)
     return True, ""
 
 async def pub_vk(text: str):
