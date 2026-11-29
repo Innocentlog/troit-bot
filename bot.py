@@ -10,6 +10,12 @@
   /gallery  — подсказка по управлению галереей (через сайт).
   Автоуведомления: новые записки с сайта приходят в чат админам.
 
+Публичный функционал (для всех пользователей):
+  ⛪ Расписание богослужений — просмотр актуального расписания с сайта.
+  ✍️ Подать записку — «О Здравии» / «Об Упокоении», записка поступает админам
+     (та же обработка, что и с сайта), после подачи — информация о добровольном
+     пожертвовании.
+
 Запуск на хостинге/сервере:  python3 bot.py
 (крон/системный сервис — см. DEPLOY.md)
 """
@@ -133,8 +139,99 @@ def main_menu_kb():
         ]],
         resize_keyboard=True)
 
+# ---------------- публичная часть (для всех пользователей) ---------------
+
+class Note(StatesGroup):
+    type = State()
+    names = State()
+
+DONATE_TEXT = (
+    "Записка подается бесплатно. Можно поддержать приход пожертвованием.\n"
+    "Пожертвовать на номер: 8-915-045-20-04 (Сбербанк)")
+
+@dp.message(Command("view_schedule"))
+async def cmd_view_schedule(m: Message):
+    await show_schedule(m)
+
+@dp.message(F.text == "⛪ Расписание богослужений")
+async def btn_view_schedule(m: Message):
+    await show_schedule(m)
+
+@dp.message(F.text == "✍️ Подать записку")
+async def btn_public_note(m: Message, state: FSMContext):
+    await state.set_state(Note.type)
+    await m.answer(
+        "Выберите тип записки:",
+        reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text="🕊 О Здравии"), KeyboardButton(text="🕯 Об Упокоении")],
+                      [KeyboardButton(text="❌ Отмена")]],
+            resize_keyboard=True))
+
+@dp.message(Note.type, F.text)
+async def note_type(m: Message, state: FSMContext):
+    t = m.text.strip()
+    if t == "❌ Отмена":
+        await state.clear()
+        return await m.answer("Отменено.", reply_markup=public_menu_kb())
+    note_type = "health" if "Здрав" in t or "здрав" in t else "repose" if "Упок" in t or "упок" in t else None
+    if note_type is None:
+        return await m.answer("Пожалуйста, выберите тип кнопкой: «🕊 О Здравии» или «🕯 Об Упокоении».")
+    await state.update_data(note_type=note_type)
+    await state.set_state(Note.names)
+    await m.answer("Введите имена через запятую (в родительном падеже, например: «Иоанна, Анны»):",
+                   reply_markup=ReplyKeyboardMarkup(
+                       keyboard=[[KeyboardButton(text="❌ Отмена")]], resize_keyboard=True))
+
+@dp.message(Note.names, F.text)
+async def note_names(m: Message, state: FSMContext):
+    t = m.text.strip()
+    if t == "❌ Отмена":
+        await state.clear()
+        return await m.answer("Отменено.", reply_markup=public_menu_kb())
+    if len(t) > 4000:
+        return await m.answer("Текст слишком длинный, сократите список имён.")
+    data = await state.get_data()
+    note_type = data.get("note_type", "health")
+    async with httpx.AsyncClient(timeout=15) as cl:
+        r = await cl.post(f"{cfg.SITE_URL}/notes_api.php",
+                          data={"note_type": note_type, "names": t})
+    await state.clear()
+    if r.status_code == 200 and r.json().get("ok"):
+        await m.answer(
+            "🕊 Записка принята. Спаси Господи!\n\n" + DONATE_TEXT,
+            reply_markup=public_menu_kb())
+    elif r.status_code == 429:
+        await m.answer("Подождите минуту перед отправкой следующей записки.",
+                       reply_markup=public_menu_kb())
+    else:
+        await m.answer("❌ Не удалось принять записку. Попробуйте позже или через сайт.",
+                       reply_markup=public_menu_kb())
+
+async def show_schedule(m: Message):
+    try:
+        items = await get_schedule_from_site()
+    except Exception:
+        return await m.answer("❌ Не удалось получить расписание. Попробуйте позже.")
+    now = datetime.now()
+    upcoming = [i for i in items
+                if _day_sort_key(i.get("day_name", "")) >= (now.year, now.month, now.day)]
+    if not upcoming:
+        return await m.answer("Актуального расписания пока нет 🕊\n\nЗагляните на сайт: " + cfg.SITE_URL)
+    header = re.sub(r"<[^>]+>", "", cfg.SCHEDULE_HEADER).strip()
+    out = ["📅 <b>" + html.escape(header.splitlines()[0] if header else "Расписание") + "</b>"]
+    last_day = None
+    for i in sort_draft(upcoming)[:30]:
+        day = html.escape(i.get("day_name", ""))
+        t = html.escape((i.get("service_time") or "").strip())
+        name = html.escape((i.get("service_name") or "").strip())
+        if day != last_day:
+            out.append(f"\n<b>{day}</b>")
+            last_day = day
+        out.append(f"{t} {name}".strip())
+    out.append("\nℹ️ Полное расписание: " + cfg.SITE_URL)
+    await m.answer("\n".join(out), disable_web_page_preview=True)
+
 @dp.message(F.text == "🏠 Меню")
-@admin_only
 async def btn_menu(m: Message):
     await cmd_start(m)
 
@@ -239,16 +336,33 @@ def edit_item_kb(idx: int):
 DRAFT: list = []  # черновик расписания (в памяти; после публикации очищается)
 
 @dp.message(Command("start"))
-@admin_only
 async def cmd_start(m: Message):
-    await m.answer(
-        "<b>Бот Троицкого храма</b>\n\n"
-        "/schedule — ввести расписание на неделю и опубликовать\n"
-        "/notes — записки за неделю\n"
-        "/admin — ссылка на админку сайта\n"
-        "/log — журнал публикаций\n\n"
-        "Или используйте кнопки меню ниже.",
-        reply_markup=main_menu_kb())
+    if m.from_user and m.from_user.id in cfg.ADMIN_IDS:
+        await m.answer(
+            "<b>Бот Троицкого храма</b>\n\n"
+            "/schedule — ввести расписание на неделю и опубликовать\n"
+            "/notes — записки за неделю\n"
+            "/admin — ссылка на админку сайта\n"
+            "/log — журнал публикаций\n\n"
+            "Или используйте кнопки меню ниже.",
+            reply_markup=main_menu_kb())
+    else:
+        await m.answer(
+            "<b>Бот Троицкого храма, г. Дмитров</b>\n\n"
+            "Доступно всем:\n"
+            "📅 Расписание богослужений — кнопка ниже\n"
+            "✍️ Подать записку — кнопка ниже\n\n"
+            f"Сайт прихода: {cfg.SITE_URL}",
+            reply_markup=public_menu_kb())
+
+def public_menu_kb():
+    """Меню для обычных прихожан (не админов)."""
+    return ReplyKeyboardMarkup(
+        keyboard=[[
+            KeyboardButton(text="⛪ Расписание богослужений"),
+            KeyboardButton(text="✍️ Подать записку"),
+        ]],
+        resize_keyboard=True)
 
 @dp.message(Command("schedule"))
 @admin_only
