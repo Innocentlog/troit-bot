@@ -129,6 +129,18 @@ def sched_more_kb():
                   [KeyboardButton(text="❌ Отмена")]],
         resize_keyboard=True)
 
+def service_kb():
+    """Пресеты названий служб при вводе."""
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="Литургия"), KeyboardButton(text="Всенощное бдение")],
+                  [KeyboardButton(text="Исповедь"), KeyboardButton(text="Молебен")],
+                  [KeyboardButton(text="✍️ Другое…")],
+                  [KeyboardButton(text="❌ Отмена")]],
+        resize_keyboard=True)
+
+def cancel_kb():
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❌ Отмена")]], resize_keyboard=True)
+
 def main_menu_kb():
     """Постоянное меню: быстрые кнопки под полем ввода."""
     return ReplyKeyboardMarkup(
@@ -409,7 +421,8 @@ async def sched_time(m: Message, state: FSMContext):
         await state.clear(); DRAFT.clear()
         return await m.answer("Отменено.", reply_markup=main_menu_kb())
     DRAFT[-1]["service_time"] = "" if t in ("-", "") else t
-    await m.answer("Название службы:")
+    await m.answer("Название службы (можно выбрать пресетом или «✍️ Другое…»):",
+                   reply_markup=service_kb())
     await state.set_state(Sched.service)
 
 @dp.message(Sched.service, F.text)
@@ -419,6 +432,13 @@ async def sched_service(m: Message, state: FSMContext):
     if t == "❌ Отмена":
         await state.clear(); DRAFT.clear()
         return await m.answer("Отменено.", reply_markup=main_menu_kb())
+    data = await state.get_data()
+    custom = data.get("service_custom", False)
+    if t == "✍️ Другое…" and not custom:
+        await state.update_data(service_custom=True)
+        return await m.answer("Введите название службы вручную:", reply_markup=cancel_kb())
+    if custom:
+        await state.update_data(service_custom=False)
     DRAFT[-1]["service_name"] = t
     await m.answer(f"Добавлено: {DRAFT[-1]['day_name']} {DRAFT[-1]['service_time']} {t}\n\n"
                    "Что дальше? Можно добавить <b>ещё одну службу на этот же день</b>.",
@@ -573,7 +593,8 @@ async def pub_vk(text: str):
             "owner_id": cfg.VK_OWNER_ID, "message": full, "access_token": cfg.VK_TOKEN, "v": "5.199"})
         data = r.json()
         if "error" in data:
-            return False, data["error"].get("error_msg", "vk error")
+            err = data["error"]
+            return False, f"vk: код {err.get('error_code')}: {err.get('error_msg', 'vk error')}"
     return True, ""
 
 async def pub_max(text: str):
