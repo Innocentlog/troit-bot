@@ -159,7 +159,7 @@ class Note(StatesGroup):
 
 DONATE_TEXT = (
     "Записка подается бесплатно. Можно поддержать приход пожертвованием.\n"
-    "Пожертвовать на номер: 8-915-045-20-04 (Сбербанк)")
+    "Пожертвовать на номер: 8-915-360-74-01 (Сбербанк)")
 
 @dp.message(Command("view_schedule"))
 async def cmd_view_schedule(m: Message):
